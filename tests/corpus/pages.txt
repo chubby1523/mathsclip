@@ -47,3 +47,7 @@ https://arxiv.org/html/1706.03762
 https://ncatlab.org/nlab/show/monoid
 https://proofwiki.org/wiki/Pythagoras%27s_Theorem
 https://math.libretexts.org/Bookshelves/Calculus/Calculus_(OpenStax)/03%3A_Derivatives/3.01%3A_Defining_the_Derivative
+
+# MathML with no TeX inside (rebuilt from the MathML)
+https://openstax.org/books/calculus-volume-1/pages/3-1-defining-the-derivative
+https://openstax.org/books/university-physics-volume-2/pages/16-1-maxwells-equations-and-electromagnetic-waves

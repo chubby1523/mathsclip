@@ -42,7 +42,7 @@ In the settings you can also choose:
 | MathJax 2, 3 and 4 | Mathematics Stack Exchange, Moodle, many university and course pages |
 | Wikipedia | Any article with formulas |
 | Google Search | AI Overviews |
-| MathML | arXiv HTML papers |
+| MathML | arXiv HTML papers, OpenStax textbooks |
 | LaTeX images | WordPress blogs, CodeCogs images |
 
 Pages that tag equations with `data-latex`, `data-tex` or `data-math` work too.

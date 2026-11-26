@@ -28,13 +28,13 @@ This is a tour of the code for anyone who wants to change it. MathsClip is a Man
 | Renderer | What's in the page | Where the LaTeX is |
 |---|---|---|
 | KaTeX | `.katex`, containing `.katex-mathml` and `.katex-html` (`.katex-display` for display maths) | `<annotation encoding="application/x-tex">` |
-| MathJax 3 / 4 | `<mjx-container>` | `data-cm-tex` from the bridge, or an annotation in `mjx-assistive-mml` |
+| MathJax 3 / 4 | `<mjx-container>` | `data-cm-tex` from the bridge, or an annotation in `mjx-assistive-mml`. Pages written in MathML (OpenStax) have no TeX, so it's rebuilt from that MathML |
 | MathJax 2 | `.MathJax` span next to a `<script type="math/tex">` | The script's text, or `MathJax.Hub` via the bridge |
 | Wikipedia | `.mwe-math-element`, with MathML and a fallback image | The `data-mw` JSON (for Wikidata-linked equations, on the element sharing its `about` id), the annotation, or the image's `alt`, with `{\displaystyle …}` removed |
 | Wikipedia `{{math}}` / `{{mvar}}` | `span.texhtml`: plain HTML like `<i>ε</i><sub>0</sub>`, no TeX anywhere | Rebuilt from the HTML (italics, bold, sub/sup, `sfrac`, a Unicode symbol table). Anything it can't map is left as plain text |
 | Wikipedia `{{oint}}` / `{{oiint}}` / `{{oiiint}}` | A `span.nowrap` holding an image of the integral sign (`alt="\oiint"`) between separate `<math>` pieces | The pieces read in page order and joined, the shifted one as the subscript. When the template holds only the sign and the next `<math>` starts with an invisible `\vphantom{\int}`, that equation takes the sign in |
 | Google Search | `[data-xpm-copy-root]` around equation images | `data-xpm-latex` on the root, or on each image joined together |
-| MathML | `<math>` | A TeX annotation, or the `alttext` attribute |
+| MathML | `<math>` | A TeX annotation, or the `alttext` attribute. Failing those, rebuilt from the MathML itself (`mathmlToLatex`): fractions, roots, scripts, accents, matrices, letter styles and a symbol table |
 | LaTeX images | `img.latex`, CodeCogs and `latex.php` images | The `alt` text or the URL's query string |
 | Data attributes | `[data-latex]`, `[data-tex]`, `[data-math]` | The attribute itself, ignoring flags like `data-math="true"` |
 
@@ -92,4 +92,3 @@ scripts/
 - Copy an equation as a PNG or SVG image
 - Copy as MathML, for editable equations in Word
 - Typst output
-- Turning MathML back into LaTeX, for pages that have no TeX annotation

@@ -147,7 +147,8 @@
         tag === "math" &&
         !readTexAnnotation(candidate) &&
         !candidate.getAttribute("alttext")?.trim() &&
-        !readDataMwMath(candidate)
+        !readDataMwMath(candidate) &&
+        !mathmlToLatex(candidate)
       ) {
         cur = candidate.parentElement;
         continue;
@@ -329,6 +330,11 @@
         };
       }
     }
+
+    // MathJax pages written in MathML: rebuild the TeX from the copy MathJax keeps for screen readers.
+    const assistive = rootEl.querySelector?.("mjx-assistive-mml")?.querySelector("math");
+    const rebuilt = assistive && mathmlToLatex(assistive);
+    if (rebuilt) return { tex: rebuilt, displayMode: isDisplayAttr || assistive.getAttribute("display") === "block" };
 
     return null;
   }
@@ -553,12 +559,349 @@
     }
   }
 
+  // ---- MathML to LaTeX, for <math> with no TeX in it (no annotation, alttext or data-mw) ----
+  // shortcut: presentation MathML only, as renderers and publishers emit it. Unknown characters pass
+  // through as Unicode, so a rare symbol may need a touch-up; content MathML isn't handled.
+
+  const MATHML_VARIANTS = {
+    bold: "\\mathbf", "bold-italic": "\\boldsymbol", "double-struck": "\\mathbb", script: "\\mathcal",
+    "bold-script": "\\mathcal", fraktur: "\\mathfrak", "bold-fraktur": "\\mathfrak", "sans-serif": "\\mathsf",
+    "bold-sans-serif": "\\mathsf", "sans-serif-italic": "\\mathsf", "sans-serif-bold-italic": "\\mathsf",
+    monospace: "\\mathtt", normal: "\\mathrm",
+  };
+  // Unicode's maths letters (𝐄, 𝔉 …): where each 52-letter A–Z a–z run starts.
+  const MATH_ALNUM_RUNS = [
+    [0x1d400, "bold"], [0x1d434, "italic"], [0x1d468, "bold-italic"], [0x1d49c, "script"],
+    [0x1d4d0, "bold-script"], [0x1d504, "fraktur"], [0x1d538, "double-struck"], [0x1d56c, "bold-fraktur"],
+    [0x1d5a0, "sans-serif"], [0x1d5d4, "bold-sans-serif"], [0x1d608, "sans-serif-italic"],
+    [0x1d63c, "sans-serif-bold-italic"], [0x1d670, "monospace"],
+  ];
+  const MATH_DIGIT_RUNS = ["bold", "double-struck", "sans-serif", "bold-sans-serif", "monospace"]; // from U+1D7CE
+  // Letters that sit in older Unicode blocks, leaving holes in the runs above.
+  const MATH_ALNUM_HOLES = {
+    ℎ: ["italic", "h"], ℬ: ["script", "B"], ℰ: ["script", "E"], ℱ: ["script", "F"], ℋ: ["script", "H"],
+    ℐ: ["script", "I"], ℒ: ["script", "L"], ℳ: ["script", "M"], ℛ: ["script", "R"], ℭ: ["fraktur", "C"],
+    ℌ: ["fraktur", "H"], ℑ: ["fraktur", "I"], ℜ: ["fraktur", "R"], ℨ: ["fraktur", "Z"], ℂ: ["double-struck", "C"],
+    ℍ: ["double-struck", "H"], ℕ: ["double-struck", "N"], ℙ: ["double-struck", "P"], ℚ: ["double-struck", "Q"],
+    ℝ: ["double-struck", "R"], ℤ: ["double-struck", "Z"],
+  };
+  const MATHML_SYMBOLS = {
+    ...TEXHTML_SYMBOLS,
+    "∬": "\\iint", "∭": "\\iiint", "∯": "\\oiint", "⋃": "\\bigcup", "⋂": "\\bigcap", "⨁": "\\bigoplus",
+    "⨂": "\\bigotimes", "⋀": "\\bigwedge", "⋁": "\\bigvee", "∐": "\\coprod", "⇐": "\\Leftarrow",
+    "↑": "\\uparrow", "↓": "\\downarrow", "⟶": "\\longrightarrow", "⟵": "\\longleftarrow", "⟹": "\\implies",
+    "⟸": "\\impliedby", "⟺": "\\iff", "⇌": "\\rightleftharpoons", "≺": "\\prec", "≻": "\\succ", "⪯": "\\preceq",
+    "⪰": "\\succeq", "⊊": "\\subsetneq", "⊋": "\\supsetneq", "∤": "\\nmid", "≔": ":=", "⊢": "\\vdash",
+    "⊨": "\\models", "⊤": "\\top", "∎": "\\blacksquare", "⋮": "\\vdots", "⋱": "\\ddots", "ϰ": "\\varkappa",
+    "ϖ": "\\varpi", "ı": "\\imath", "ȷ": "\\jmath", "∁": "\\complement", "⊙": "\\odot", "⊖": "\\ominus",
+    "≲": "\\lesssim", "≳": "\\gtrsim", "≐": "\\doteq", "≜": "\\triangleq", "⋆": "\\star", "∙": "\\bullet",
+    "∡": "\\measuredangle", "△": "\\triangle", "⌣": "\\smile", "⌢": "\\frown", "^": "\\wedge",
+    "*": "*", "~": "\\sim", "′": "'", "∗": "\\ast",
+  };
+  const MATHML_INVISIBLE = /[\u2061-\u2064\u200b]/; // function application, invisible times etc.
+  const MATHML_BIG_OPS = new Set([
+    "\\sum", "\\prod", "\\coprod", "\\bigcup", "\\bigcap", "\\bigoplus", "\\bigotimes", "\\bigwedge",
+    "\\bigvee", "\\lim", "\\max", "\\min", "\\sup", "\\inf", "\\limsup", "\\liminf", "\\det", "\\gcd",
+    "\\int", "\\iint", "\\iiint", "\\oint", "\\oiint",
+  ]);
+  const MATHML_OVER_ACCENTS = {
+    "^": "\\hat", "ˆ": "\\hat", "\u0302": "\\hat", "~": "\\tilde", "˜": "\\tilde", "\u0303": "\\tilde",
+    "¯": "\\bar", "\u0304": "\\bar", "\u0305": "\\bar", "‾": "\\overline", "→": "\\vec", "\u20d7": "\\vec",
+    "˙": "\\dot", "\u0307": "\\dot", ".": "\\dot", "¨": "\\ddot", "\u0308": "\\ddot", "ˇ": "\\check",
+    "˘": "\\breve", "´": "\\acute", "`": "\\grave", "⏞": "\\overbrace", "←": "\\overleftarrow",
+    "↔": "\\overleftrightarrow",
+  };
+  const MATHML_WIDE_ACCENTS = { "\\bar": "\\overline", "\\vec": "\\overrightarrow", "\\hat": "\\widehat", "\\tilde": "\\widetilde" };
+  const MATHML_UNDER_ACCENTS = { _: "\\underline", "‾": "\\underline", "¯": "\\underline", "⏟": "\\underbrace" };
+  const MATHML_MATRIX_FENCES = { "(": "pmatrix", "[": "bmatrix", "{": "Bmatrix", "|": "vmatrix", "‖": "Vmatrix", "∥": "Vmatrix" };
+  const MATHML_SPACED_OPS = new RegExp(
+    "^(?:[=<>+-]|:=|\\\\(?:times|cdot|div|pm|mp|le|ge|neq|approx|equiv|sim|simeq|cong|propto|ll|gg|in|notin|ni|" +
+      "subset|subseteq|supset|supseteq|subsetneq|cup|cap|setminus|land|lor|to|leftarrow|mapsto|Rightarrow|" +
+      "Leftarrow|Leftrightarrow|leftrightarrow|implies|impliedby|iff|longrightarrow|circ|otimes|oplus|odot|perp|" +
+      "parallel|prec|succ|preceq|succeq|vdash|models|ast|lesssim|gtrsim|doteq|triangleq|rightleftharpoons)" +
+      CMD_END + "?)$"
+  );
+  const MATHML_SPACE_WORDS = {
+    veryverythinmathspace: 1 / 18, verythinmathspace: 2 / 18, thinmathspace: 3 / 18, mediummathspace: 4 / 18,
+    thickmathspace: 5 / 18, verythickmathspace: 6 / 18, veryverythickmathspace: 7 / 18,
+  };
+
+  function splitMathAlnum(ch) {
+    if (MATH_ALNUM_HOLES[ch]) return MATH_ALNUM_HOLES[ch];
+    const cp = ch.codePointAt(0);
+    if (cp >= 0x1d7ce && cp <= 0x1d7ff) {
+      return [MATH_DIGIT_RUNS[Math.floor((cp - 0x1d7ce) / 10)], String((cp - 0x1d7ce) % 10)];
+    }
+    for (const [start, variant] of MATH_ALNUM_RUNS) {
+      if (cp >= start && cp < start + 52) {
+        const i = cp - start;
+        return [variant, String.fromCharCode(i < 26 ? 65 + i : 97 + i - 26)];
+      }
+    }
+    return null;
+  }
+
+  const styledTex = (variant, text) => (MATHML_VARIANTS[variant] ? `${MATHML_VARIANTS[variant]}{${text}}` : text);
+
+  function mathmlChars(text) {
+    let out = "";
+    for (const ch of text) {
+      const alnum = splitMathAlnum(ch);
+      if (alnum) out += styledTex(alnum[0], alnum[1]);
+      else if (MATHML_INVISIBLE.test(ch)) continue;
+      else if (TEXHTML_SPACE.test(ch)) out += " ";
+      else if (MATHML_SYMBOLS[ch]) out += MATHML_SYMBOLS[ch] + (/\\[a-z]+$/i.test(MATHML_SYMBOLS[ch]) ? CMD_END : "");
+      else out += ch;
+    }
+    return out;
+  }
+
+  const MATHML_WORD_OPERATORS = new Set([...TEXHTML_OPERATORS, "limsup", "liminf", "sgn"]);
+  function mathmlWord(word) {
+    if (MATHML_WORD_OPERATORS.has(word) && word !== "sgn") return `\\${word}${CMD_END}`;
+    return `\\operatorname{${word}}`;
+  }
+
+  function mathmlIdentifier(text, variant) {
+    if (!text) return "";
+    if (/^[A-Za-z]{2,}$/.test(text)) {
+      if (!variant || variant === "normal") return MATHML_WORD_OPERATORS.has(text) || /^(?:Re|Im)$/.test(text) ? mathmlWord(text) : `\\mathrm{${text}}`;
+      return variant === "italic" ? text : styledTex(variant, text);
+    }
+    const inner = mathmlChars(text);
+    if (!variant || variant === "italic") return inner;
+    if (/^[A-Za-z0-9]+$/.test(text)) return styledTex(variant, text);
+    return variant.startsWith("bold") ? `\\boldsymbol{${inner}}` : inner; // bold Greek and symbols
+  }
+
+  function escapeTexText(text) {
+    return text.replace(/[\\{}$&#%_^~]/g, (c) =>
+      c === "\\" ? "\\textbackslash{}" : c === "^" ? "\\textasciicircum{}" : c === "~" ? "\\textasciitilde{}" : `\\${c}`
+    );
+  }
+
+  function mathmlLength(value) {
+    const v = String(value || "").trim();
+    if (MATHML_SPACE_WORDS[v]) return MATHML_SPACE_WORDS[v];
+    const m = v.match(/^(-?[\d.]+)\s*(em|ex|px|pt|mu)?$/);
+    if (!m) return 0;
+    const n = parseFloat(m[1]);
+    return { ex: n * 0.43, px: n / 16, pt: n / 10, mu: n / 18 }[m[2]] ?? n;
+  }
+
+  // One token (x, \alpha, \mathbf{E}, {…}) can take a script as it is; anything longer needs braces.
+  const isSingleTexToken = (t) =>
+    new RegExp(
+      "^(?:[^\\\\{}\\s^_]|\\\\[A-Za-z]+" + CMD_END + "?|\\\\[^A-Za-z]|\\\\[A-Za-z]+\\{[^{}]*\\}|\\{[^{}]*\\})$",
+      "u"
+    ).test(t);
+  const texBase = (t) => (!t ? "{}" : isSingleTexToken(t) ? t : `{${t}}`);
+  const texScript = (t) => (/^[A-Za-z0-9]$/.test(t) ? t : `{${t}}`);
+
+  function mathmlTable(table, env) {
+    const rows = Array.from(table.children || [])
+      .filter((r) => /^m(?:labeled)?tr$/.test(tagOf(r)))
+      .map((r) => {
+        const cells = Array.from(r.children || []).filter((c) => tagOf(c) === "mtd");
+        return (tagOf(r) === "mlabeledtr" ? cells.slice(1) : cells).map((c) => mathmlToTex(c).trim()).join(" & ");
+      });
+    if (!env) env = /^right left( right left)*$/.test((table.getAttribute("columnalign") || "").trim()) ? "aligned" : "matrix";
+    return `\\begin{${env}} ${rows.join(" \\\\ ")} \\end{${env}}`;
+  }
+
+  // Looks through wrappers with a single child (MathJax puts matrices inside <mstyle>).
+  function unwrapMathml(el) {
+    while (el && /^(?:mrow|mstyle|mpadded)$/.test(tagOf(el)) && el.children?.length === 1) el = el.children[0];
+    return el;
+  }
+  const isTallMathml = (el) =>
+    /^(?:mfrac|mtable|munderover|msubsup)$/.test(tagOf(el)) || Array.from(el.children || []).some(isTallMathml);
+  const OPEN_FENCES = new Set(["(", "[", "{", "|", "‖", "⟨", "⌊", "⌈"]);
+  const CLOSE_FENCES = new Set([")", "]", "}", "|", "‖", "⟩", "⌋", "⌉"]);
+  const fenceTex = (c) => (c ? mathmlChars(c) : ".");
+
+  function mathmlRow(kids, parent) {
+    const fence = (k) => (k && tagOf(k) === "mo" ? (k.textContent || "").trim() : null);
+    const [first, , third] = kids;
+    const second = unwrapMathml(kids[1]);
+    if (kids.length === 3 && tagOf(second) === "mtable" && MATHML_MATRIX_FENCES[fence(first)] && fence(third) !== null) {
+      return mathmlTable(second, MATHML_MATRIX_FENCES[fence(first)]);
+    }
+    if (fence(first) === "{" && tagOf(second) === "mtable" && (kids.length === 2 || (kids.length === 3 && !fence(third)))) {
+      return mathmlTable(second, "cases");
+    }
+    if (kids.length === 3 && fence(first) === "(" && fence(third) === ")" && tagOf(second) === "mfrac" &&
+        /^0(?:\.0*)?[a-z]*$/.test(second.getAttribute("linethickness") || "")) {
+      return `\\binom{${mathmlToTex(second.children[0])}}{${mathmlToTex(second.children[1])}}`;
+    }
+    // Brackets that grow with what they hold: \left( … \right). MathJax marks TeX's own \left…\right
+    // rows as INNER; otherwise only when the brackets wrap something tall (a fraction, matrix, sum).
+    const last = kids[kids.length - 1];
+    if (kids.length > 2 && OPEN_FENCES.has(fence(first)) && CLOSE_FENCES.has(fence(last)) &&
+        first.getAttribute("stretchy") !== "false" && last.getAttribute("stretchy") !== "false" &&
+        (parent?.getAttribute?.("data-mjx-texclass") === "INNER" || kids.slice(1, -1).some(isTallMathml))) {
+      return `\\left${fenceTex(fence(first))} ${mathmlRow(kids.slice(1, -1))} \\right${fenceTex(fence(last))}`;
+    }
+    let out = "";
+    for (let i = 0; i < kids.length; i++) {
+      const k = kids[i];
+      // MathJax splits \mathrm{id} into one upright <mi> per letter; join them back up.
+      if (tagOf(k) === "mi" && k.getAttribute("mathvariant") === "normal" && /^[A-Za-z]$/.test(k.textContent.trim())) {
+        let word = "";
+        while (i < kids.length && tagOf(kids[i]) === "mi" && kids[i].getAttribute("mathvariant") === "normal" && /^[A-Za-z]$/.test(kids[i].textContent.trim())) {
+          word += kids[i].textContent.trim();
+          i++;
+        }
+        i--;
+        out += `\\mathrm{${word}}`;
+        continue;
+      }
+      // A multi-letter name followed by "function application" is a function: \operatorname{erf}.
+      if (tagOf(k) === "mi" && /^[A-Za-z]{2,}$/.test(k.textContent.trim()) && !k.getAttribute("mathvariant") &&
+          /^\u2061$/.test(kids[i + 1]?.textContent || "")) {
+        out += mathmlWord(k.textContent.trim());
+        continue;
+      }
+      const piece = mathmlToTex(k);
+      // Space binary operators and relations, but not a sign after an opening bracket or another operator.
+      const prev = kids[i - 1];
+      const afterOperand = prev && !(tagOf(prev) === "mo" && !CLOSE_FENCES.has(fence(prev)));
+      out += tagOf(k) === "mo" && afterOperand && MATHML_SPACED_OPS.test(piece) ? ` ${piece} ` : piece;
+    }
+    return out;
+  }
+
+  function mathmlToTex(node) {
+    if (!node) return "";
+    if (node.nodeType === 3) return mathmlChars((node.textContent || "").trim());
+    if (node.nodeType !== 1) return "";
+    const tag = tagOf(node);
+    const kids = Array.from(node.children || []);
+    const conv = (n) => mathmlToTex(n);
+    const text = (n = node) => (n?.textContent || "").trim();
+
+    switch (tag) {
+      case "annotation": case "annotation-xml": case "none": case "mprescripts": case "merror":
+        return "";
+      case "semantics": case "maction":
+        return conv(kids.find((k) => !tagOf(k).startsWith("annotation")));
+      case "mi":
+        return mathmlIdentifier(text(), node.getAttribute("mathvariant"));
+      case "mn":
+        return mathmlChars(text());
+      case "mo":
+        return /^[A-Za-z]{2,}$/.test(text()) ? mathmlWord(text()) : mathmlChars(text());
+      case "mtext": case "ms": {
+        const t = text();
+        if (!t) return node.textContent ? "~" : ""; // an explicit space, as in TeX's "\ "
+        // Symbols written as text (OpenStax's Φ, −, /, °) are maths: \Phi, -, ^\circ. \text{Φ} or
+        // \text{−} would break in pdfLaTeX.
+        if (Array.from(t).every((c) => MATHML_SYMBOLS[c] || /[-+/=<>()[\],.;:|!']/.test(c))) return mathmlChars(t);
+        return `\\text{${escapeTexText(tag === "ms" ? `"${t}"` : t)}}`;
+      }
+      case "mspace": {
+        if (node.getAttribute("linebreak") === "newline") return " \\\\ ";
+        const w = mathmlLength(node.getAttribute("width"));
+        return w <= 0.05 ? "" : w < 0.2 ? "\\," : w < 0.25 ? "\\:" : w < 0.5 ? "\\;" : w < 1.5 ? `\\quad${CMD_END}` : `\\qquad${CMD_END}`;
+      }
+      case "msub": case "msup": case "msubsup": {
+        const base = texBase(conv(kids[0]));
+        const sub = tag === "msup" ? "" : conv(kids[1]);
+        const sup = tag === "msub" ? "" : conv(kids[tag === "msup" ? 1 : 2]);
+        return base + (sub ? `_${texScript(sub)}` : "") + (!sup ? "" : /^'+$/.test(sup) ? sup : `^${texScript(sup)}`);
+      }
+      case "mfrac": {
+        const num = conv(kids[0]);
+        const den = conv(kids[1]);
+        if (node.getAttribute("bevelled") === "true") return `${texBase(num)}/${texBase(den)}`;
+        if (/^0(?:\.0*)?[a-z]*$/.test(node.getAttribute("linethickness") || "")) return `\\genfrac{}{}{0pt}{}{${num}}{${den}}`;
+        return `\\frac{${num}}{${den}}`;
+      }
+      case "msqrt":
+        return `\\sqrt{${mathmlRow(kids)}}`;
+      case "mroot":
+        return `\\sqrt[${conv(kids[1])}]{${conv(kids[0])}}`;
+      case "mover": case "munder": case "munderover": {
+        const base = conv(kids[0]);
+        const underEl = tag === "mover" ? null : kids[1];
+        const overEl = tag === "munder" ? null : kids[tag === "mover" ? 1 : 2];
+        if (MATHML_BIG_OPS.has(base.replace(CMD_END, "")) || /^\\(?:underbrace|overbrace|operatorname)\{/.test(base)) {
+          return base + (underEl ? `_{${conv(underEl)}}` : "") + (overEl ? `^{${conv(overEl)}}` : "");
+        }
+        let out = base;
+        if (underEl) {
+          const accent = MATHML_UNDER_ACCENTS[text(underEl)];
+          out = accent ? `${accent}{${out}}` : `\\underset{${conv(underEl)}}{${out}}`;
+        }
+        if (overEl) {
+          let accent = MATHML_OVER_ACCENTS[text(overEl)];
+          // A stretchy accent (MathJax's \widehat) or one over several symbols is the wide kind.
+          if (accent && (!isSingleTexToken(base) || overEl.getAttribute("stretchy") === "true")) accent = MATHML_WIDE_ACCENTS[accent] || accent;
+          out = accent ? `${accent}{${out}}` : `\\overset{${conv(overEl)}}{${out}}`;
+        }
+        return out;
+      }
+      case "mtable":
+        return mathmlTable(node);
+      case "menclose": {
+        const inner = mathmlRow(kids);
+        const notation = node.getAttribute("notation") || "";
+        if (/box|circle/.test(notation)) return `\\boxed{${inner}}`;
+        if (/strike/.test(notation)) return `\\cancel{${inner}}`;
+        return inner;
+      }
+      case "mphantom":
+        return `\\phantom{${mathmlRow(kids)}}`;
+      case "mfenced": {
+        const seps = Array.from((node.getAttribute("separators") ?? ",").replace(/\s/g, ""));
+        const body = kids.map((k, i) => (i ? `${seps[Math.min(i - 1, seps.length - 1)] || ""} ` : "") + conv(k)).join("");
+        return `\\left${fenceTex(node.getAttribute("open") ?? "(")} ${body} \\right${fenceTex(node.getAttribute("close") ?? ")")}`;
+      }
+      case "mmultiscripts": {
+        const split = kids.findIndex((k) => tagOf(k) === "mprescripts");
+        const scripts = (list) => {
+          let s = "";
+          for (let i = 0; i < list.length; i += 2) {
+            const sub = conv(list[i]);
+            const sup = conv(list[i + 1]);
+            if (sub) s += `_${texScript(sub)}`;
+            if (sup) s += `^${texScript(sup)}`;
+          }
+          return s;
+        };
+        const pre = split < 0 ? "" : scripts(kids.slice(split + 1));
+        return (pre ? `{}${pre}` : "") + texBase(conv(kids[0])) + scripts(kids.slice(1, split < 0 ? undefined : split));
+      }
+      default: // math, mrow, mstyle, mpadded, mtd and anything unknown
+        return mathmlRow(kids, node);
+    }
+  }
+
+  /** LaTeX rebuilt from a <math> element's presentation MathML, or null. */
+  function mathmlToLatex(mathEl) {
+    try {
+      const tex = mathmlToTex(mathEl)
+        .replace(new RegExp(CMD_END + "(?=[A-Za-z])", "g"), " ")
+        .split(CMD_END).join("")
+        .replace(/\s+/g, " ")
+        .replace(/([{([]) /g, "$1")
+        .replace(/ (?=[}_^)\]])/g, "")
+        // \mathbf{A}\mathbf{B} → \mathbf{AB}
+        .replace(/\\(math(?:bf|rm|bb|cal|sf|tt|frak))\{([^{}]*)\}(?:\\\1\{[^{}]*\})+/g, (run, cmd) =>
+          `\\${cmd}{${run.match(/\{([^{}]*)\}/g).map((g) => g.slice(1, -1)).join("")}}`)
+        .trim();
+      return tex || null;
+    } catch {
+      return null;
+    }
+  }
+
   function extractStandaloneMathML(rootEl) {
     const mw = readDataMwMath(rootEl);
     if (mw) return mw;
 
     const tex =
-      readTexAnnotation(rootEl) || rootEl.getAttribute("alttext")?.trim() || "";
+      readTexAnnotation(rootEl) || rootEl.getAttribute("alttext")?.trim() || mathmlToLatex(rootEl) || "";
     if (!tex) return null;
     return {
       tex,
@@ -781,6 +1124,7 @@
     findMathRoot,
     isMathJaxRoot,
     extractMath,
+    mathmlToLatex,
     isIntegralLead,
     selectionContainsMath,
   };

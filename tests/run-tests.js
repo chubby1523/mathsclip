@@ -506,9 +506,9 @@ test("extractors read Google AI Overview data-xpm-latex and ignore spoken-text a
   );
   assert.equal(extractors.extractMath(chunked).tex, "a \\neq 0");
 
-  // A bare <math> with only a spoken-text annotation has no TeX.
+  // A bare <math> with only a spoken-text annotation: the speech is never taken as TeX; the MathML is read instead.
   const bare = speech();
-  assert.equal(extractors.findMathRoot(bare.childNodes[0]), null);
+  assert.equal(extractors.extractMath(bare.childNodes[0]).tex, "x");
 });
 
 test("Google 'block' equations are display maths only when they stand alone, also in copied fragments", () => {
@@ -709,11 +709,12 @@ test("extractors extract correct TeX from multi-equation MathJax v2 paragraph wi
   assert.equal(extractors.extractMath(eq2).tex, "c + d");
 });
 
-test("findMathRoot returns null for standalone <math> without annotation or alttext", () => {
+test("a standalone <math> without TeX is rebuilt from its MathML; an empty one isn't maths", () => {
   const bareMi = el("mi", {}, "x");
   const bareMath = el("math", {}, el("mrow", {}, bareMi));
-  assert.equal(extractors.findMathRoot(bareMi), null);
-  assert.equal(extractors.findMathRoot(bareMath), null);
+  assert.equal(extractors.findMathRoot(bareMi), bareMath);
+  assert.equal(extractors.extractMath(bareMath).tex, "x");
+  assert.equal(extractors.findMathRoot(el("math", {})), null);
 
   const annotatedMath = el(
     "math",
@@ -1199,4 +1200,66 @@ test("text the page hides from copying ([edit] links, collapsed boxes) is left o
   );
   // The live page is left as it was.
   assert.equal(editLink.hasAttribute("data-mathsclip-skip"), false);
+});
+
+test("MathML with no TeX in it is rebuilt as LaTeX", () => {
+  const m = (tag, attrs, ...kids) => el(tag, attrs, ...kids);
+  const mi = (t, attrs = {}) => m("mi", attrs, t);
+  const mo = (t, attrs = {}) => m("mo", attrs, t);
+  const mn = (t) => m("mn", {}, t);
+  const tex = (...kids) => extractors.mathmlToLatex(m("math", {}, ...kids));
+
+  // Quadratic formula, as MathML-first publishers write it.
+  assert.equal(
+    tex(mi("x"), mo("="), m("mfrac", {},
+      m("mrow", {}, mo("−"), mi("b"), mo("±"), m("msqrt", {}, m("msup", {}, mi("b"), mn("2")), mo("−"), mn("4"), mi("a"), mi("c"))),
+      m("mrow", {}, mn("2"), mi("a")))),
+    "x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}"
+  );
+  // Big operators take limits as scripts; scripts longer than one character get braces.
+  assert.equal(
+    tex(m("munderover", {}, mo("∑"), m("mrow", {}, mi("i"), mo("="), mn("1")), mi("n")), m("msup", {}, mi("i"), mn("2"))),
+    "\\sum_{i = 1}^{n}i^2"
+  );
+  assert.equal(tex(m("msubsup", {}, mo("∫"), mn("0"), mn("1")), mi("f"), mo("("), mi("x"), mo(")")), "\\int_0^1f(x)");
+  // Letter styles, from mathvariant or from Unicode's maths letters.
+  assert.equal(tex(mi("E", { mathvariant: "bold" }), mo("⋅"), mi("\u{1D401}")), "\\mathbf{E} \\cdot \\mathbf{B}");
+  assert.equal(tex(mi("x"), mo("∈"), mi("ℝ")), "x \\in \\mathbb{R}");
+  assert.equal(tex(mi("A", { mathvariant: "normal" }), mi("α")), "\\mathrm{A}\\alpha");
+  // OpenStax writes upright Greek as text: \Phi, not \text{Φ} (which pdfLaTeX can't typeset).
+  assert.equal(tex(m("msub", {}, m("mtext", {}, "Φ"), m("mtext", {}, "E"))), "\\Phi_{\\text{E}}");
+  assert.equal(tex(m("msup", {}, mi("e"), m("mrow", {}, m("mtext", {}, "−"), mi("t"), m("mtext", {}, "/"), mi("τ")))), "e^{-t/\\tau}");
+  assert.equal(tex(mn("70"), m("mtext", {}, "°"), m("mtext", {}, "F")), "70^\\circ\\text{F}");
+  // Function names, invisible function application, primes, accents.
+  assert.equal(tex(mi("sin"), mo("⁡"), mi("x")), "\\sin x");
+  assert.equal(tex(mi("rank"), mo("⁡"), mi("A")), "\\operatorname{rank}A");
+  assert.equal(tex(m("msup", {}, mi("f"), mo("′")), mo("("), mi("x"), mo(")")), "f'(x)");
+  assert.equal(tex(m("mover", {}, mi("x"), mo("^"))), "\\hat{x}");
+  assert.equal(tex(m("mover", {}, mi("v"), mo("→"))), "\\vec{v}");
+  assert.equal(tex(m("mover", {}, m("mrow", {}, mi("a"), mi("b")), mo("¯"))), "\\overline{ab}");
+  // Matrices and cases.
+  const row = (...cells) => m("mtr", {}, ...cells.map((c) => m("mtd", {}, c)));
+  assert.equal(
+    tex(m("mrow", {}, mo("("), m("mtable", {}, row(mn("1"), mn("0")), row(mn("0"), mn("1"))), mo(")"))),
+    "\\begin{pmatrix} 1 & 0 \\\\ 0 & 1 \\end{pmatrix}"
+  );
+  assert.equal(
+    tex(mi("f"), mo("="), m("mrow", {}, mo("{"), m("mtable", {}, row(mn("1"), m("mtext", {}, "if x > 0")), row(mn("0"), m("mtext", {}, "otherwise"))))),
+    "f = \\begin{cases} 1 & \\text{if x > 0} \\\\ 0 & \\text{otherwise} \\end{cases}"
+  );
+  // Binomial, nth root, mfenced, multiscripts.
+  assert.equal(tex(m("mrow", {}, mo("("), m("mfrac", { linethickness: "0" }, mi("n"), mi("k")), mo(")"))), "\\binom{n}{k}");
+  assert.equal(tex(m("mroot", {}, mi("x"), mn("3"))), "\\sqrt[3]{x}");
+  assert.equal(tex(m("mfenced", {}, mi("a"), mi("b"))), "\\left(a, b \\right)");
+  assert.equal(tex(m("mmultiscripts", {}, mi("C"), m("none", {}), m("none", {}), m("mprescripts", {}), mi("n"), m("none", {}))), "{}_nC");
+
+  // Copies: a bare <math> in a paragraph, and a MathJax page written in MathML (no TeX anywhere).
+  const para = el("p", {}, "where ", m("math", {}, m("msup", {}, mi("e"), m("mrow", {}, mi("i"), mi("π")))), " is real");
+  assert.equal(serializer.serializeFragment(new MockFragment([para]), { selectionFormat: "plain", delimiters: "dollar" }), "where $e^{i\\pi}$ is real");
+  const mjx = el("mjx-container", { class: "MathJax", jax: "CHTML", display: "true" },
+    el("mjx-math", {}), el("mjx-assistive-mml", {}, m("math", { display: "block" }, mi("a"), mo("+"), mi("b"))));
+  assert.deepEqual(
+    { tex: extractors.extractMath(mjx).tex, displayMode: extractors.extractMath(mjx).displayMode },
+    { tex: "a + b", displayMode: true }
+  );
 });
