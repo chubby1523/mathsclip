@@ -799,6 +799,20 @@ test("serializer.serializeFragmentHtml converts display math into <p> with <br> 
   });
 
   assert.equal(html, "<p>$$<br>a^2 + b^2 = c^2<br>$$</p>");
+
+  // Mid-paragraph (Wikipedia's Maxwell's equations), the $$ lines get line breaks of their own,
+  // past the hidden helper Wikipedia puts before each equation. None at a paragraph's edge.
+  const html2 = (...kids) => {
+    const f = new MockFragment([el("p", {}, ...kids)]);
+    f.ownerDocument = doc;
+    return serializer.serializeFragmentHtml(f, { selectionFormat: "plain", delimiters: "dollar" });
+  };
+  const hidden = () => el("span", { class: "mwe-math-mathml-a11y", style: "display: none;" }, el("math", {}));
+  assert.equal(
+    html2("in Faraday's law: ", hidden(), katexDisplay("x"), " Maxwell's equations"),
+    "<p>in Faraday's law: <span><br>$$<br>x<br>$$<br></span> Maxwell's equations</p>"
+  );
+  assert.equal(html2(hidden(), katexDisplay("x"), " "), "<p><span>$$<br>x<br>$$</span> </p>");
 });
 
 test("serializer.serializeFragmentHtml keeps display math inside table cells inline", () => {

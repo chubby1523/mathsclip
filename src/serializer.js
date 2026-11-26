@@ -481,7 +481,16 @@
               node.tagName?.toLowerCase() === "p" || node.closest?.("p")
             );
             const wrapper = doc.createElement(insideParagraph ? "span" : "p");
+            // Mid-paragraph, give $$ lines of their own, or apps that turn pasted HTML into
+            // Markdown write "text $$ … $$ text", which strict renderers (GitHub) don't show as a block.
+            const hasTextBeside = (step) => {
+              let n = child[step];
+              while (n && (n.nodeType === 1 ? shouldSkipElement(n) : !n.textContent.trim())) n = n[step];
+              return Boolean(n);
+            };
             const lines = formatted.split("\n");
+            if (insideParagraph && hasTextBeside("previousSibling")) lines.unshift(null);
+            if (insideParagraph && hasTextBeside("nextSibling")) lines.push(null);
             lines.forEach((line, idx) => {
               if (idx > 0) wrapper.appendChild(doc.createElement("br"));
               if (line) wrapper.appendChild(doc.createTextNode(line));
