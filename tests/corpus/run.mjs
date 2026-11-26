@@ -162,8 +162,13 @@ const exited = new Promise((r) => browser.once("exit", r));
 browser.kill();
 await exited;
 
-// Chrome's helper processes can hold the profile a moment longer; retry rather than fail the run.
-fs.rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+// Chrome's helper processes can hold the profile a moment longer; retry, and if Windows still
+// refuses, leave the temp folder rather than fail a finished run.
+try {
+  fs.rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+} catch {
+  console.warn(`Couldn't remove ${profile}; delete it later.`);
+}
 if (evalFile) process.exit(0); // debugging run: leave the last report alone
 
 // Group findings across pages so systematic problems float to the top.
