@@ -61,5 +61,5 @@ MathsClip doesn't collect or send anything. Everything happens in your browser, 
 
 MIT, see [LICENSE](LICENSE). Inspired by the *Copy LaTeX (KaTeX & MathJax)* extension, though none of its code is used.
 
-- The popup's fonts are Latin-only subsets of Computer Modern Unicode by Andrey V. Panov. They're renamed "MathsClip Serif" and "MathsClip Typewriter", as the [SIL Open Font License](src/fonts/OFL.txt) requires for modified versions.
+- "MathsClip Serif" and "MathsClip Typewriter" are Latin-only subsets modified from Computer Modern Unicode by Andrey V. Panov.
 - The μ in the icon comes from [Latin Modern Math](https://ctan.org/pkg/lm-math), under the GUST Font License.
