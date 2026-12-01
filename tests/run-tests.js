@@ -482,6 +482,31 @@ test("extractors support generic data-latex/data-tex/data-math and ignore boolea
   assert.equal(extractors.extractMath(booleanFlag), null);
 });
 
+test("NotebookLM: KaTeX without MathML reads its TeX from the data-math wrapper", () => {
+  const html = () => el("span", { class: "katex-html", "aria-hidden": "true" }, el("span", { class: "mord mathnormal" }, "n"));
+  const inline = el("span", { "data-math": "n_i = 1" }, el("span", { class: "katex" }, html()));
+  const block = el(
+    "span",
+    { "data-math": "r = \\frac{a}{b}", "data-math-block": "true" },
+    el("span", { class: "katex-display" }, el("span", { class: "katex" }, html()))
+  );
+  el("bdi", { class: "math-element" }, inline);
+
+  const glyph = inline.querySelector(".mord");
+  assert.equal(extractors.findMathRoot(glyph), inline);
+  assert.deepEqual(
+    { tex: extractors.extractMath(glyph).tex, displayMode: extractors.extractMath(glyph).displayMode },
+    { tex: "n_i = 1", displayMode: false }
+  );
+  assert.equal(extractors.findMathRoot(block.querySelector(".mord")), block);
+  assert.equal(extractors.extractMath(block.querySelector(".mord")).displayMode, true);
+
+  // Normal KaTeX (with its MathML) inside an unrelated data-math container still uses its own TeX.
+  const normal = katexInline("E = mc^2", "E=mc²");
+  el("div", { "data-math": "x" }, normal);
+  assert.equal(extractors.extractMath(normal).tex, "E = mc^2");
+});
+
 test("extractors read Google AI Overview data-xpm-latex and ignore spoken-text annotations", () => {
   const speech = () =>
     el("div", {}, el("math", {}, el("semantics", {}, el("mi", {}, "x"), el("annotation", { encoding: "text/plain" }, "x equals y"))));

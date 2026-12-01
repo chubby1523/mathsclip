@@ -117,6 +117,13 @@
       const candidate = cur.closest(MATH_ROOT_SELECTOR);
       if (!candidate) return null;
 
+      // KaTeX rendered without its MathML (NotebookLM) has no TeX inside, but the wrapper's
+      // data-math holds it: <span data-math="..."><span class="katex">.
+      if (hasAnyClass(candidate, KATEX_CLASSES)) {
+        const wrap = candidate.parentElement?.closest("[data-latex], [data-tex], [data-math]");
+        if (wrap && !readTexAnnotation(wrap) && extractDataAttributeMath(wrap)) return wrap;
+      }
+
       // Climb to outermost display math or MathJax container first.
       const outerContainer =
         candidate.closest(".katex-display, .MathJax_Display, .MJXc-display") ||
@@ -926,7 +933,9 @@
       displayAttr === "true" ||
       displayAttr === "block" ||
       displayAttr === "display" ||
-      rootEl.classList?.contains("math-display");
+      rootEl.classList?.contains("math-display") ||
+      rootEl.getAttribute("data-math-block") === "true" ||
+      Boolean(rootEl.querySelector?.(".katex-display"));
 
     return { tex, displayMode };
   }
